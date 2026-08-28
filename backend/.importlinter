@@ -1,0 +1,61 @@
+; Enforces the dependency direction that was previously only a convention.
+;
+; The rule: dependencies point inward. `domain` knows nothing about anything
+; else, so business rules stay testable without a database, and an adapter can
+; be swapped without the application layer noticing.
+
+[importlinter]
+root_packages =
+    knowledge_platform
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Layers point inward
+type = layers
+layers =
+    api
+    application
+    adapters
+    domain
+containers =
+    knowledge_platform
+; api may use adapters directly at the composition root, which is what wires
+; concrete implementations into the object graph. Everything else follows the
+; strict ordering above.
+exhaustive = False
+
+[importlinter:contract:domain-is-pure]
+name = Domain imports no infrastructure
+type = forbidden
+source_modules =
+    knowledge_platform.domain
+forbidden_modules =
+    knowledge_platform.adapters
+    knowledge_platform.api
+    knowledge_platform.infrastructure
+    knowledge_platform.application
+    psycopg
+    psycopg_pool
+    uvicorn
+    httpx
+    connectrpc
+
+[importlinter:contract:application-is-transport-agnostic]
+name = Application does not know about transports
+type = forbidden
+source_modules =
+    knowledge_platform.application
+forbidden_modules =
+    knowledge_platform.api
+    knowledge_platform.adapters
+    connectrpc
+    uvicorn
+
+[importlinter:contract:generated-code-stays-out-of-the-domain]
+name = Domain does not import generated Protobuf code
+type = forbidden
+source_modules =
+    knowledge_platform.domain
+    knowledge_platform.application
+forbidden_modules =
+    knowledge

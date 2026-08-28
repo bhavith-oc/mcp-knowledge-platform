@@ -1,0 +1,11 @@
+version: v2
+modules:
+  - path: .
+    name: buf.build/mcp-knowledge-platform/knowledge
+lint:
+  use:
+    - STANDARD
+  disallow_comment_ignores: true
+breaking:
+  use:
+    - FILE

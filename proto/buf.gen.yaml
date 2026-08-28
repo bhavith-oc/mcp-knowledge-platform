@@ -1,0 +1,31 @@
+version: v2
+managed:
+  enabled: true
+plugins:
+  # --- Python ---------------------------------------------------------------
+  # Message classes for the protobuf runtime, plus .pyi stubs so mypy can type
+  # check code that touches generated messages.
+  - remote: buf.build/protocolbuffers/python:v29.3
+    out: ../backend/gen
+  - remote: buf.build/protocolbuffers/pyi:v29.3
+    out: ../backend/gen
+  # Connect service stubs: abstract server classes and typed clients.
+  #
+  # This version must match the `connect-python` runtime pinned in
+  # backend/pyproject.toml. The generated code calls into the runtime's base
+  # classes, whose constructor signature changed between 0.5 and 0.9 -- a skew
+  # that the proto-drift check cannot see, because the generated code is
+  # perfectly in sync with the schema and still fails to construct.
+  - remote: buf.build/connectrpc/python:v0.9.0
+    out: ../backend/gen
+
+  # --- TypeScript -----------------------------------------------------------
+  # protoc-gen-es v2 emits both message classes and the service descriptors
+  # that @connectrpc/connect consumes, so no separate connect plugin is needed.
+  - remote: buf.build/bufbuild/es:v2.2.3
+    out: ../web/src/gen
+    opt:
+      - target=ts
+      # Bundler resolution maps a extensionless specifier to the .ts source.
+      # Emitting .js here would make webpack look for files that do not exist.
+      - import_extension=none

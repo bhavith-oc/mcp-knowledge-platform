@@ -1,0 +1,183 @@
+syntax = "proto3";
+
+package knowledge.v1;
+
+import "google/protobuf/timestamp.proto";
+import "knowledge/v1/common.proto";
+
+// Durable-workflow step names. The ingestion workflow is a fixed sequence of
+// idempotent steps; exposing them as an enum lets the UI render progress and
+// lets operators see exactly where a failed job stopped.
+enum IngestionStep {
+  INGESTION_STEP_UNSPECIFIED = 0;
+  INGESTION_STEP_REGISTER_SOURCE = 1;
+  INGESTION_STEP_FETCH = 2;
+  INGESTION_STEP_HASH = 3;
+  INGESTION_STEP_DEDUPLICATE = 4;
+  INGESTION_STEP_PARSE = 5;
+  INGESTION_STEP_NORMALIZE = 6;
+  INGESTION_STEP_CHUNK = 7;
+  INGESTION_STEP_EMBED = 8;
+  INGESTION_STEP_SPARSE_INDEX = 9;
+  INGESTION_STEP_PERSIST_METADATA = 10;
+  INGESTION_STEP_UPSERT_VECTORS = 11;
+  INGESTION_STEP_VALIDATE_INDEX = 12;
+  INGESTION_STEP_PUBLISH = 13;
+
+  // Write the original bytes to object storage. Added in Phase 3, when the
+  // object write turned out to have no step of its own -- it had been folded
+  // into UPSERT_VECTORS, which meant the progress view named the wrong thing
+  // and had nowhere to put the real vector write in Phase 4.
+  //
+  // Numbered after PUBLISH because enum values are wire format: renumbering to
+  // put it in execution order would change the meaning of every stored value.
+  // Order is a property of the workflow, not of the enum.
+  INGESTION_STEP_STORE_CONTENT = 14;
+}
+
+enum IngestionStatus {
+  INGESTION_STATUS_UNSPECIFIED = 0;
+  INGESTION_STATUS_QUEUED = 1;
+  INGESTION_STATUS_RUNNING = 2;
+  INGESTION_STATUS_SUCCEEDED = 3;
+  INGESTION_STATUS_FAILED = 4;
+
+  // Superseded by an identical job: the content hash was already indexed, so
+  // no work was performed. This is the normal outcome of a duplicate upload.
+  INGESTION_STATUS_SKIPPED_DUPLICATE = 5;
+
+  INGESTION_STATUS_CANCELLED = 6;
+}
+
+message StepProgress {
+  IngestionStep step = 1;
+  IngestionStatus status = 2;
+  google.protobuf.Timestamp started_at = 3;
+  google.protobuf.Timestamp finished_at = 4;
+
+  // Number of times this step has been executed, including retries. A count
+  // above 1 on a successful job means a retry succeeded, which is expected.
+  int32 attempt_count = 5;
+
+  // Operator-facing diagnostic, present when the step failed.
+  string failure_reason = 6;
+
+  // Step-specific counters, e.g. chunks_created, vectors_upserted.
+  map<string, string> attributes = 7;
+}
+
+message IngestionJob {
+  string id = 1;
+  string tenant_id = 2;
+  string knowledge_base_id = 3;
+  string source_id = 4;
+  SourceKind source_kind = 5;
+  IngestionStatus status = 6;
+
+  // The step currently executing, or the step that failed.
+  IngestionStep current_step = 7;
+
+  repeated StepProgress steps = 8;
+
+  // Documents produced by this job once it reaches PUBLISH.
+  repeated string document_ids = 9;
+
+  // Client-supplied idempotency key. Two StartIngestion calls with the same
+  // key and tenant return the same job rather than starting a second one.
+  string idempotency_key = 10;
+
+  string failure_reason = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// Ingest bytes the client already holds. Suitable for Markdown, text and PDF
+// below the inline size limit; larger payloads use a presigned object-storage
+// upload followed by an UPLOAD source referencing the stored object.
+message UploadSource {
+  string filename = 1;
+
+  // Declared media type. The server sniffs the actual content and rejects a
+  // mismatch rather than trusting this value.
+  string media_type = 2;
+
+  bytes content = 3;
+}
+
+message GitRepositorySource {
+  // Local path or remote URL of the repository.
+  string uri = 1;
+
+  // Branch, tag or SHA to ingest. Empty means the repository default branch.
+  string revision = 2;
+
+  // Glob patterns selecting which files to ingest. Empty means a built-in
+  // default set of text and code extensions.
+  repeated string include_globs = 3;
+
+  repeated string exclude_globs = 4;
+}
+
+message HttpSource {
+  string url = 1;
+}
+
+message StartIngestionRequest {
+  string knowledge_base_id = 1;
+
+  oneof source {
+    UploadSource upload = 2;
+    GitRepositorySource git_repository = 3;
+    HttpSource http = 4;
+  }
+
+  // Required. Makes StartIngestion safe to retry: a repeated call with the same
+  // key returns the existing job instead of duplicating work.
+  string idempotency_key = 5;
+
+  // Metadata attached to every document and chunk produced by this job.
+  map<string, string> metadata = 6;
+}
+
+message StartIngestionResponse {
+  IngestionJob job = 1;
+
+  // False when an existing job with the same idempotency key was returned.
+  bool created = 2;
+}
+
+message GetIngestionRequest {
+  string ingestion_job_id = 1;
+}
+
+message GetIngestionResponse {
+  IngestionJob job = 1;
+}
+
+message ListIngestionsRequest {
+  string knowledge_base_id = 1;
+  PageRequest page = 2;
+  IngestionStatus status = 3;
+}
+
+message ListIngestionsResponse {
+  repeated IngestionJob jobs = 1;
+  PageResponse page = 2;
+}
+
+message CancelIngestionRequest {
+  string ingestion_job_id = 1;
+}
+
+message CancelIngestionResponse {
+  IngestionJob job = 1;
+}
+
+// Write-side surface for getting content into the platform. Every method is
+// tenant-scoped by the server.
+service IngestionService {
+  rpc StartIngestion(StartIngestionRequest) returns (StartIngestionResponse) {}
+  rpc GetIngestion(GetIngestionRequest) returns (GetIngestionResponse) {}
+  rpc ListIngestions(ListIngestionsRequest) returns (ListIngestionsResponse) {}
+  rpc CancelIngestion(CancelIngestionRequest) returns (CancelIngestionResponse) {}
+}

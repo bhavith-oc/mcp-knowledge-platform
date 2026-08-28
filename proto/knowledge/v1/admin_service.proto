@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package knowledge.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum ServingStatus {
+  SERVING_STATUS_UNSPECIFIED = 0;
+
+  // Dependency is reachable and behaving.
+  SERVING_STATUS_HEALTHY = 1;
+
+  // Dependency is reachable but degraded; the platform still serves requests
+  // with reduced capability, e.g. reranking disabled.
+  SERVING_STATUS_DEGRADED = 2;
+
+  // Dependency is unusable.
+  SERVING_STATUS_UNHEALTHY = 3;
+}
+
+// Health of one external system the platform depends on.
+message DependencyHealth {
+  // Stable name: "postgres", "qdrant", "object_storage", "embeddings", "llm".
+  string name = 1;
+
+  ServingStatus status = 2;
+
+  // Round-trip time of the probe.
+  int64 latency_ms = 3;
+
+  // Operator-facing detail. Never contains credentials or connection strings.
+  string detail = 4;
+}
+
+message GetSystemHealthRequest {}
+
+message GetSystemHealthResponse {
+  // Worst status across all dependencies.
+  ServingStatus status = 1;
+
+  repeated DependencyHealth dependencies = 2;
+
+  // Build identity, so an operator can confirm which revision is serving.
+  string version = 3;
+  string git_sha = 4;
+  google.protobuf.Timestamp started_at = 5;
+}
+
+// Aggregate retrieval behaviour over a time window. Used to detect quality
+// regressions and to size the index.
+message GetRetrievalStatsRequest {
+  google.protobuf.Timestamp since = 1;
+  string knowledge_base_id = 2;
+}
+
+message GetRetrievalStatsResponse {
+  int64 total_queries = 1;
+  int64 total_documents = 2;
+  int64 total_chunks = 3;
+
+  double p50_latency_ms = 4;
+  double p95_latency_ms = 5;
+  double p99_latency_ms = 6;
+
+  // Share of queries that returned no usable evidence. A rising value usually
+  // means the corpus does not cover what users are asking.
+  double insufficient_evidence_rate = 7;
+
+  // Query counts per retrieval mode, keyed by the RetrievalMode enum name.
+  map<string, int64> queries_by_mode = 8;
+
+  string active_embedding_model = 9;
+  int32 embedding_dimensions = 10;
+}
+
+// Operator-facing surface. Requires the administrator role.
+service AdminService {
+  rpc GetSystemHealth(GetSystemHealthRequest) returns (GetSystemHealthResponse) {}
+  rpc GetRetrievalStats(GetRetrievalStatsRequest) returns (GetRetrievalStatsResponse) {}
+}

@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+.npm/
+
+# Environment
+.env
+.env.local
+!.env.example
+
+# Local infrastructure state
+.data/
+deploy/compose/.data/
+
+# Phase-by-phase teaching notes. Kept out of the repository deliberately: they
+# are a personal learning record rather than project documentation, and they
+# restate a great deal of the code. `docs/` and `docs/adr/` are the reference
+# material a contributor needs.
+#
+# Note for anyone running the verification scripts from a fresh clone: each
+# `scripts/verify-phase-N.sh` ends with checks that these files exist, and
+# those checks will fail. Everything before them still runs.
+project-context/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

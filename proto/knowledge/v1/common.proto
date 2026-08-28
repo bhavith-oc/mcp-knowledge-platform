@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+package knowledge.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Pagination follows the cursor (keyset) model rather than offset/limit.
+// Offsets drift when rows are inserted between pages; an opaque cursor encodes
+// the exact position in a stable sort order.
+message PageRequest {
+  // Maximum number of items to return. The server clamps this to its own
+  // maximum; clients must not assume they receive exactly this many.
+  int32 page_size = 1;
+
+  // Opaque cursor returned by a previous response. Empty means "first page".
+  // Clients must treat this as an opaque string and never parse it.
+  string page_token = 2;
+}
+
+message PageResponse {
+  // Cursor for the next page. Empty means "no more results".
+  string next_page_token = 1;
+
+  // Total number of matching items when the server can compute it cheaply.
+  // -1 means "unknown"; clients must render this as unknown rather than zero.
+  int64 total_size = 2;
+}
+
+// A tenant (organization). Every persisted record in the platform is owned by
+// exactly one tenant. Tenant identity is resolved from the authenticated
+// principal on the server, never read from client input.
+message Tenant {
+  string id = 1;
+  string slug = 2;
+  string display_name = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+// A collection of documents that share a retrieval index namespace and an
+// access-control boundary.
+message KnowledgeBase {
+  string id = 1;
+  string tenant_id = 2;
+  string slug = 3;
+  string display_name = 4;
+  string description = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+// How a document entered the platform. Drives which loader/parser runs.
+enum SourceKind {
+  SOURCE_KIND_UNSPECIFIED = 0;
+  SOURCE_KIND_UPLOAD = 1;
+  SOURCE_KIND_GIT_REPOSITORY = 2;
+  SOURCE_KIND_HTTP = 3;
+}
+
+// Lifecycle of a document version. A document only becomes visible to
+// retrieval in DOCUMENT_STATUS_READY; every earlier state must be invisible so
+// partially indexed content can never be answered from.
+enum DocumentStatus {
+  DOCUMENT_STATUS_UNSPECIFIED = 0;
+  DOCUMENT_STATUS_PENDING = 1;
+  DOCUMENT_STATUS_PARSING = 2;
+  DOCUMENT_STATUS_EMBEDDING = 3;
+  DOCUMENT_STATUS_INDEXING = 4;
+  DOCUMENT_STATUS_READY = 5;
+  DOCUMENT_STATUS_FAILED = 6;
+  DOCUMENT_STATUS_DELETED = 7;
+}
+
+// Where a chunk came from inside its source. Citations are rendered from this,
+// so every field must be derivable from real parsed content and never guessed.
+message SourceLocation {
+  // Stable identifier of the owning document.
+  string document_id = 1;
+
+  // Human-meaningful path: file path in a repository, or original filename.
+  string path = 2;
+
+  // 1-based page number for paginated formats such as PDF. 0 = not applicable.
+  int32 page = 3;
+
+  // Nearest enclosing heading for structured text formats.
+  string heading = 4;
+
+  // 1-based inclusive line range for text and code. 0 = not applicable.
+  int32 start_line = 5;
+  int32 end_line = 6;
+
+  // Character offsets into the normalized document body. Used to expand a
+  // chunk back into its surrounding context in the Retrieval Inspector.
+  int64 start_offset = 7;
+  int64 end_offset = 8;
+
+  // Commit SHA when the source is a Git repository.
+  string commit_sha = 9;
+
+  // Canonical URI of the source, e.g. s3://bucket/key or git+https://host/repo.
+  string source_uri = 10;
+}
+
+// A document as exposed to clients. The canonical record lives in PostgreSQL;
+// this is a read projection of it.
+message Document {
+  string id = 1;
+  string tenant_id = 2;
+  string knowledge_base_id = 3;
+  string source_id = 4;
+  SourceKind source_kind = 5;
+  string title = 6;
+  string path = 7;
+  string media_type = 8;
+
+  // SHA-256 of the raw bytes. Used for deduplication and version detection.
+  string content_hash = 9;
+
+  int64 size_bytes = 10;
+  DocumentStatus status = 11;
+
+  // Monotonic version number within a document identity. A re-upload with new
+  // bytes produces version N+1 rather than mutating version N.
+  int32 version = 12;
+
+  // Populated only when status is DOCUMENT_STATUS_FAILED.
+  string failure_reason = 13;
+
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+// A retrieved passage together with the scores that caused it to be selected.
+message Chunk {
+  string id = 1;
+  string document_id = 2;
+  string knowledge_base_id = 3;
+
+  // Ordinal position of the chunk within its document, 0-based.
+  int32 ordinal = 4;
+
+  string text = 5;
+  SourceLocation location = 6;
+
+  // Free-form metadata captured at ingestion time, e.g. language, repository.
+  map<string, string> metadata = 7;
+}

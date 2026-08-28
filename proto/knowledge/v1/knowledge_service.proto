@@ -1,0 +1,256 @@
+syntax = "proto3";
+
+package knowledge.v1;
+
+import "google/protobuf/timestamp.proto";
+import "knowledge/v1/common.proto";
+
+// Which retrieval strategy to run. Exposed on the request so the Retrieval
+// Inspector can compare strategies over an identical query without a redeploy.
+enum RetrievalMode {
+  RETRIEVAL_MODE_UNSPECIFIED = 0;
+
+  // Embedding similarity only.
+  RETRIEVAL_MODE_DENSE = 1;
+
+  // Lexical/BM25 only. Strong on exact identifiers, error codes, flag names.
+  RETRIEVAL_MODE_SPARSE = 2;
+
+  // Dense and sparse executed independently, then fused.
+  RETRIEVAL_MODE_HYBRID = 3;
+}
+
+// Named stages of the retrieval pipeline. Each stage emits a trace so latency
+// and candidate counts can be attributed to a specific step.
+enum RetrievalStage {
+  RETRIEVAL_STAGE_UNSPECIFIED = 0;
+  RETRIEVAL_STAGE_NORMALIZE = 1;
+  RETRIEVAL_STAGE_EMBED = 2;
+  RETRIEVAL_STAGE_DENSE_SEARCH = 3;
+  RETRIEVAL_STAGE_SPARSE_SEARCH = 4;
+  RETRIEVAL_STAGE_FUSION = 5;
+  RETRIEVAL_STAGE_RERANK = 6;
+  RETRIEVAL_STAGE_POLICY_FILTER = 7;
+  RETRIEVAL_STAGE_CONTEXT_BUILD = 8;
+  RETRIEVAL_STAGE_GENERATE = 9;
+}
+
+// Server-side restrictions applied before retrieval touches the index.
+// Tenant scoping is NOT expressed here: it is derived from the authenticated
+// principal and injected server-side, so a client cannot widen its own scope.
+message RetrievalFilter {
+  // Restrict to these knowledge bases. Empty means "all bases the caller may
+  // read". Identifiers the caller cannot read are rejected, not silently
+  // dropped, so a client never receives quietly narrowed results.
+  repeated string knowledge_base_ids = 1;
+
+  // Restrict to specific documents.
+  repeated string document_ids = 2;
+
+  // Exact-match metadata predicates, ANDed together.
+  map<string, string> metadata = 3;
+
+  // Only consider documents created at or after this time.
+  google.protobuf.Timestamp created_after = 4;
+}
+
+// A candidate chunk with the score assigned by one pipeline stage.
+message ScoredChunk {
+  Chunk chunk = 1;
+
+  // Score in the scale native to the producing stage: cosine similarity for
+  // dense, BM25 for sparse, reciprocal-rank sum for fusion, cross-encoder
+  // logit for rerank. Scores are only comparable within a stage.
+  double score = 2;
+
+  // 0-based position within the stage's own ranking.
+  int32 rank = 3;
+
+  // Stage that produced this score.
+  RetrievalStage stage = 4;
+}
+
+// Per-stage record of what happened, powering the Retrieval Inspector.
+message StageTrace {
+  RetrievalStage stage = 1;
+  int64 duration_ms = 2;
+
+  // Candidates entering and leaving the stage. A large drop at POLICY_FILTER
+  // usually means an authorization boundary trimmed results.
+  int32 input_count = 3;
+  int32 output_count = 4;
+
+  // Ranked output of this stage. Populated when the request asks for a trace.
+  repeated ScoredChunk candidates = 5;
+
+  // Stage-specific detail, e.g. embedding model id, fusion k, index name.
+  map<string, string> attributes = 6;
+}
+
+// Everything needed to explain why a particular answer was produced.
+message RetrievalTrace {
+  string retrieval_id = 1;
+  string original_query = 2;
+
+  // Query after normalization (case folding, whitespace collapse, expansion).
+  string normalized_query = 3;
+
+  RetrievalMode mode = 4;
+  repeated StageTrace stages = 5;
+  int64 total_duration_ms = 6;
+  string embedding_model = 7;
+  string reranker_model = 8;
+}
+
+message SearchRequest {
+  // Natural-language or keyword query. Required.
+  string query = 1;
+
+  RetrievalFilter filter = 2;
+
+  // Number of results to return after all stages. Server-clamped.
+  int32 limit = 3;
+
+  RetrievalMode mode = 4;
+
+  // When true the response carries a full RetrievalTrace. This is expensive and
+  // reveals internal scoring, so it is gated by the knowledge-base reader role.
+  bool include_trace = 5;
+}
+
+message SearchResponse {
+  string retrieval_id = 1;
+  repeated ScoredChunk results = 2;
+
+  // Present only when the request set include_trace.
+  RetrievalTrace trace = 3;
+}
+
+// A pointer from generated text back to the evidence that supports it.
+// Citations are constructed from retrieved chunks only; the model is never
+// permitted to invent one.
+message Citation {
+  // 1-based marker as rendered in the answer text, e.g. [1].
+  int32 marker = 1;
+
+  string chunk_id = 2;
+  string document_id = 3;
+  string document_title = 4;
+  SourceLocation location = 5;
+
+  // The exact supporting passage, for display next to the answer.
+  string quote = 6;
+}
+
+message AskRequest {
+  string question = 1;
+  RetrievalFilter filter = 2;
+  RetrievalMode mode = 3;
+
+  // Continues an existing conversation. Empty starts a new one. The server
+  // returns the identifier it used in the first streamed event.
+  string conversation_id = 4;
+
+  bool include_trace = 5;
+}
+
+// One event in the answer stream. Exactly one field of `payload` is set.
+//
+// Streaming is used rather than a unary call because generation is slow enough
+// that a user should see tokens as they are produced, and because citations and
+// traces are only complete after generation finishes.
+message AskResponse {
+  oneof payload {
+    // First event. Establishes identifiers before any content is produced.
+    AskStarted started = 1;
+
+    // Incremental answer text. Concatenating every delta in order reconstructs
+    // the full answer exactly.
+    AskDelta delta = 2;
+
+    // Terminal event on success.
+    AskCompleted completed = 3;
+  }
+}
+
+message AskStarted {
+  string conversation_id = 1;
+  string retrieval_id = 2;
+}
+
+message AskDelta {
+  string text = 1;
+}
+
+message AskCompleted {
+  // The complete answer text, equal to the concatenation of all deltas.
+  string answer = 1;
+
+  repeated Citation citations = 2;
+
+  // True when retrieval produced no evidence that supports an answer. In that
+  // case `answer` states the limitation and `citations` is empty. The system
+  // must never fabricate content to fill this gap.
+  bool insufficient_evidence = 3;
+
+  RetrievalTrace trace = 4;
+
+  int32 prompt_tokens = 5;
+  int32 completion_tokens = 6;
+  string llm_model = 7;
+}
+
+message GetDocumentRequest {
+  string document_id = 1;
+
+  // Include the full normalized body. Off by default because bodies can be
+  // large and most callers only need metadata.
+  bool include_content = 2;
+}
+
+message GetDocumentResponse {
+  Document document = 1;
+
+  // Normalized document body, present only when requested.
+  string content = 2;
+}
+
+message ListDocumentsRequest {
+  // Empty means "every knowledge base the caller may read".
+  string knowledge_base_id = 1;
+
+  PageRequest page = 2;
+
+  // Optional status filter, e.g. show only failed documents.
+  DocumentStatus status = 3;
+}
+
+message ListDocumentsResponse {
+  repeated Document documents = 1;
+  PageResponse page = 2;
+}
+
+message ListKnowledgeBasesRequest {
+  PageRequest page = 1;
+}
+
+message ListKnowledgeBasesResponse {
+  repeated KnowledgeBase knowledge_bases = 1;
+  PageResponse page = 2;
+}
+
+// Read-side surface of the platform. Every method is scoped to the caller's
+// tenant by the server; there is no tenant identifier in any request message.
+service KnowledgeService {
+  // Retrieve passages without generating an answer.
+  rpc Search(SearchRequest) returns (SearchResponse) {}
+
+  // Retrieve passages and generate a grounded, cited answer.
+  rpc Ask(AskRequest) returns (stream AskResponse) {}
+
+  rpc GetDocument(GetDocumentRequest) returns (GetDocumentResponse) {}
+
+  rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse) {}
+
+  rpc ListKnowledgeBases(ListKnowledgeBasesRequest) returns (ListKnowledgeBasesResponse) {}
+}

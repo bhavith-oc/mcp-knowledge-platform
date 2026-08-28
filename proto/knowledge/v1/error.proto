@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package knowledge.v1;
+
+// Canonical error codes for the platform. These deliberately mirror the
+// gRPC/Connect code space so that a domain error maps to exactly one transport
+// code, and MCP tool errors can reuse the same taxonomy.
+//
+// Handlers translate domain exceptions into these codes. Python tracebacks are
+// never serialized to clients.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+
+  // Client sent a structurally valid request with unusable values.
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+
+  // The named resource does not exist, or the caller may not know that it does.
+  // Returned instead of PERMISSION_DENIED when revealing existence would leak
+  // information across tenants.
+  ERROR_CODE_NOT_FOUND = 2;
+
+  // A uniqueness constraint would be violated, e.g. duplicate slug.
+  ERROR_CODE_ALREADY_EXISTS = 3;
+
+  // Caller is authenticated but lacks the required role on the resource.
+  ERROR_CODE_PERMISSION_DENIED = 4;
+
+  // Caller presented no credential, or an expired/invalid one.
+  ERROR_CODE_UNAUTHENTICATED = 5;
+
+  // Quota or rate limit exceeded. Retry after the indicated delay.
+  ERROR_CODE_RESOURCE_EXHAUSTED = 6;
+
+  // The system is in a state where the operation cannot proceed, e.g. querying
+  // a knowledge base whose documents have not finished indexing.
+  ERROR_CODE_FAILED_PRECONDITION = 7;
+
+  // Deadline elapsed before the operation completed.
+  ERROR_CODE_DEADLINE_EXCEEDED = 8;
+
+  // Unexpected server fault. Never carries internal detail to the client.
+  ERROR_CODE_INTERNAL = 9;
+
+  // A dependency (database, vector index, model server) is unavailable.
+  // This is the only class of error that is generally safe to retry blindly.
+  ERROR_CODE_UNAVAILABLE = 10;
+
+  // The contract declares the capability and this build does not implement it
+  // yet. Distinct from INVALID_ARGUMENT: the request was well formed and the
+  // same request will succeed against a later build.
+  ERROR_CODE_UNIMPLEMENTED = 11;
+}
+
+// Structured error payload attached to failed responses as Connect error
+// details. The transport-level code carries the class of failure; this message
+// carries the machine-readable specifics a client needs to react.
+message ErrorInfo {
+  ErrorCode code = 1;
+
+  // Stable, greppable reason string, e.g. "KNOWLEDGE_BASE_NOT_FOUND".
+  // Clients may branch on this; it is part of the contract.
+  string reason = 2;
+
+  // Human-readable message, safe to display. Contains no secrets, no stack
+  // traces, and no data belonging to another tenant.
+  string message = 3;
+
+  // Correlates this failure with server logs and traces.
+  string request_id = 4;
+
+  // Per-field violations, populated for ERROR_CODE_INVALID_ARGUMENT.
+  repeated FieldViolation field_violations = 5;
+
+  // Suggested backoff before retrying, in milliseconds. 0 means "do not retry".
+  int32 retry_after_ms = 6;
+}
+
+message FieldViolation {
+  // Path to the offending field, e.g. "page_size" or "filter.document_ids[2]".
+  string field = 1;
+  string description = 2;
+}

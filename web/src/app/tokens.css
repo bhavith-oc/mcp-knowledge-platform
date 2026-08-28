@@ -1,0 +1,81 @@
+/* Design tokens.
+ *
+ * Direction: "drafting film" — the matte polyester sheet technical drawings
+ * were inked onto. Cool grey-green ground, prussian ink, brass for numbering,
+ * oxidized red reserved exclusively for the stamped state. Chosen because this
+ * product's artifact is a schema: a numbered, typed, ruled declaration.
+ *
+ * Every value below is referenced by name. No component hardcodes a colour. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Ground and ink */
+  --film: #e3e6de;
+  --film-raised: #edefe9;
+  --film-sunken: #d7dbd1;
+  --ink: #171c1a;
+  --graphite: #5c645e;
+  --hairline: #b9bfb4;
+
+  /* Structural accent: the colour of the drawn line */
+  --prussian: #24504e;
+  --prussian-soft: #cfdad6;
+
+  /* Numbering. Field numbers are the wire format, so they get their own hue. */
+  --brass: #8a6512;
+  --brass-soft: #e6dcc4;
+
+  /* Reserved for the stamp and for failure. Used nowhere else. */
+  --stamp: #b23a22;
+  --stamp-soft: #f0d8d1;
+
+  /* Type */
+  --font-display: var(--font-bricolage), "Arial Black", sans-serif;
+  --font-body: var(--font-public-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "SF Mono", monospace;
+
+  /* A 1.25 scale, anchored at 16px. Steps are named by role, not by size, so
+   * a component asks for "eyebrow" rather than guessing at a pixel value. */
+  --text-eyebrow: 0.6875rem;
+  --text-fine: 0.75rem;
+  --text-body: 0.9375rem;
+  --text-lead: 1.125rem;
+  --text-title: 1.5rem;
+  --text-display: clamp(2.75rem, 8vw, 5.25rem);
+
+  /* Spacing: a 4px base, exposed as steps so rhythm stays consistent. */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s6: 1.5rem;
+  --s8: 2rem;
+  --s12: 3rem;
+  --s16: 4rem;
+  --s24: 6rem;
+
+  --rule: 1px solid var(--hairline);
+  --measure: 62ch;
+  --page-max: 78rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --film: #12151a;
+    --film-raised: #191d23;
+    --film-sunken: #0d1014;
+    --ink: #dfe4dc;
+    --graphite: #8d968c;
+    --hairline: #2c333a;
+
+    --prussian: #6fb3ab;
+    --prussian-soft: #1b2b2c;
+
+    --brass: #d1a44a;
+    --brass-soft: #2a2418;
+
+    --stamp: #e0664a;
+    --stamp-soft: #331a15;
+  }
+}
