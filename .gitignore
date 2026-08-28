@@ -25,6 +25,12 @@ out/
 .data/
 deploy/compose/.data/
 
+# GitHub Actions workflows. Excluded because pushing them needs a personal
+# access token with the `workflow` scope, which the token in use does not have.
+# The file is still on disk and still runs if committed later -- add the scope
+# to the token (or use SSH), delete these two lines, and commit it.
+.github/
+
 # Phase-by-phase teaching notes. Kept out of the repository deliberately: they
 # are a personal learning record rather than project documentation, and they
 # restate a great deal of the code. `docs/` and `docs/adr/` are the reference
